@@ -108,6 +108,34 @@ display(population[["nearest_subway_km", "nearest_park_km"]].describe())
 ```
 Нічого не змінював
 
+Запит
+```
+I want to create "unavailable index". It should combine population size distance to subway and distance to park into single number. Each component of this index should have weight and should be in PARAMS. Cause according to the task there is no hint about component, all components have equal weight - distance to subway should be 1/3,  1/3 for population size and 1/3  for distance to park
+```
+
+Результат
+```
+PARAMS["index_weights"] = {
+    "nearest_subway_km": 1 / 3,
+    "population": 1 / 3,
+    "nearest_park_km": 1 / 3,
+}
+
+weights = pd.Series(PARAMS["index_weights"])
+assert np.isclose(weights.sum(), 1)
+
+# Share of zones with the same or a lower value: 1 = the worst zone
+scaled = population[weights.index].astype("float64").rank(pct=True)
+
+population["unavailability_index"] = (scaled * weights).sum(axis=1, skipna=False).round(3)
+
+display(population.nlargest(10, "unavailability_index")[
+    ["zip_zone", "borough", "population", "nearest_subway_km", "nearest_park_km", "unavailability_index"]
+])
+```
+
+Нічого не змінював
+
 ## Де ШІ помилився
 
 Що саме було неправильно, як ви це помітили і як виправили.
