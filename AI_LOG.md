@@ -1,0 +1,79 @@
+# AI_LOG
+
+## Інструменти
+
+Claude Opus 5.6 (Medium efforts) для генерації коду та консультацій по предметній області (наприклад коректність координат, площі в акрах і т.д.)
+
+## Ключові запити (3–5)
+
+Запит
+```
+Check and clean the data. Check for duplicates, missing data, align data between data sets (so that same  data can be cross-referenced by datasets). 
+Convert data to correct data types. Use pandas and numpy only, don't use iterrows or row loops.
+```
+Результат
+```
+import numpy as np
+import pandas as pd
+
+DATA_URL = "https://raw.githubusercontent.com/masters24-cloud/set-python-hackathon-data/main/"
+
+parks = pd.read_csv(DATA_URL + "parks.csv")
+subway = pd.read_csv(DATA_URL + "subway_stations.csv")
+population = pd.read_csv(DATA_URL + "population_by_zip.csv")
+
+print("Duplicates:", parks.duplicated().sum(), subway.duplicated().sum(), population.duplicated().sum())
+print(parks.isna().sum(), subway.isna().sum(), population.isna().sum(), sep="\n\n")
+print(parks.dtypes, subway.dtypes, population.dtypes, sep="\n\n")
+
+# Parks: 61 duplicates; the first letter of park_id is the borough; areas above 3000 are in m², not acres
+parks = parks.drop_duplicates().reset_index(drop=True)
+parks["borough"] = parks["borough"].fillna(parks["park_id"].str[0])
+parks["acres"] = np.where(parks["acres"] > 3000, parks["acres"] / 4046.8564, parks["acres"]).round(3)
+
+# Subway: lat and lon are swapped in 19 rows
+swapped = subway["lat"] < 0
+subway["lat"], subway["lon"] = (
+    np.where(swapped, subway["lon"], subway["lat"]),
+    np.where(swapped, subway["lat"], subway["lon"]),
+)
+
+# Population: drop the dummy zip; remove commas and spaces; "unknown" becomes missing
+population = population[population["zipcode"] != 99999].reset_index(drop=True)
+population["population"] = pd.to_numeric(
+    population["population"].str.replace(",", "").str.strip(), errors="coerce"
+)
+
+parks["zipcode"] = parks["zipcode"].astype("string")
+parks["waterfront"] = parks["waterfront"].astype("boolean")
+subway[["station_id", "complex_id"]] = subway[["station_id", "complex_id"]].astype("string")
+population["zipcode"] = population["zipcode"].astype("string")
+population["population"] = population["population"].astype("Int64")
+
+# Same borough names in all three tables
+borough_names = {
+    "M": "Manhattan", "B": "Brooklyn", "Bk": "Brooklyn", "Q": "Queens",
+    "X": "Bronx", "Bx": "Bronx", "R": "Staten Island", "SI": "Staten Island",
+}
+parks["borough"] = parks["borough"].map(borough_names)
+subway["borough"] = subway["borough"].map(borough_names)
+
+# One population zone can cover several zips, so give each park its zone
+population = population.rename(columns={"zipcode": "zip_zone"})
+zip_to_zone = (
+    population.assign(zipcode=population["zip_label"].str.split(", "))
+    .explode("zipcode")
+    .set_index("zipcode")["zip_zone"]
+)
+parks["zip_zone"] = parks["zipcode"].map(zip_to_zone)
+```
+
+Що змінив
+Окрім очевидних перевірок на дублікати і пусті комірки, Клод підсвітив проблеми з координатами та акрами які я спершу не здогадався перевірити.
+Але агент просто виправив данні. Додатково, також з допомогою Клода продумали як такі данні можна перевіряти:
+- для координат в межах одного міста вони не мусять радикально відрізнятися (перевіряємо мін і макс)
+- для акрів звірюємо в межах одного типу медіану і максимальне 
+
+## Де ШІ помилився
+
+Що саме було неправильно, як ви це помітили і як виправили.
