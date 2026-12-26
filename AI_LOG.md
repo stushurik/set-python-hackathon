@@ -136,6 +136,117 @@ display(population.nlargest(10, "unavailability_index")[
 
 Нічого не змінював
 
+Запит
+```
+You are EDA expert, using previously provided and cleaned dataset, answer for 2 questions:
+1) How many acres per person for each zone within 1.5km
+2) How many station per station per zone within 1.5km
+Do vectorized calculation using pandas and numpy. 
+Using previously created unavailability_index and answer to 2 questions above, find worst 25% and highlight overlaping zones in all 3
+```
+
+Результат
+```
+def distance_km(zones, places):
+    """Distances in km: rows = zones, columns = places (haversine)."""
+    lat1 = np.radians(zones["lat"].to_numpy())[:, None]
+    lon1 = np.radians(zones["lon"].to_numpy())[:, None]
+    lat2 = np.radians(places["lat"].to_numpy())
+    lon2 = np.radians(places["lon"].to_numpy())
+    a = np.sin((lat2 - lat1) / 2) ** 2 + np.cos(lat1) * np.cos(lat2) * np.sin((lon2 - lon1) / 2) ** 2
+    return 2 * PARAMS["earth_radius_km"] * np.arcsin(np.sqrt(a))
+
+
+def nearest_km(zones, places):
+    """Distance in km from each zone centre to the closest place."""
+    return distance_km(zones, places).min(axis=1)
+
+
+def plot_worst(flag, column, ascending, title, ylabel, number_format):
+    """One bar per zone in the worst quarter; orange = worst quarter on all three measures."""
+    data = population[population[flag]].sort_values([column, "population"], ascending=[ascending, False])
+    marked = data[data["bad_in_all_3"]]
+    colors = np.where(data["bad_in_all_3"], "#f47230", "#257de0")
+
+    fig, ax = plt.subplots(figsize=(18, 6))
+    bars = ax.bar(data["zip_zone"], data[column], color=colors, width=0.75)
+    ax.bar_label(bars, fmt=number_format, padding=6, fontsize=9, color="#444444")
+    ax.scatter(marked["zip_zone"], np.zeros(len(marked)), color="#f47230", s=45, zorder=3, clip_on=False)   # visible even at 0
+    ax.set_title(f"{title}: worst {PARAMS['worst_share']:.0%} ({len(data)} zones)", loc="left", fontweight="bold", pad=30)
+    ax.set_ylabel(ylabel)
+    ax.set_xlim(-0.7, len(data) - 0.3)
+    ax.margins(y=0.12)
+    if number_format == "{:.0f}":   # whole numbers only
+        ax.set_yticks(range(data[column].max() + 1))
+    ax.tick_params(axis="x", rotation=90, length=0)
+    ax.spines[["top", "right"]].set_visible(False)
+    ax.legend(handles=[Patch(color="#f47230", label="Worst quarter on all three measures"),
+                       Patch(color="#257de0", label="Other zones")],
+              frameon=False, loc="lower left", bbox_to_anchor=(-0.01, 1.0), ncol=2)
+    plt.tight_layout()
+    plt.show()
+
+    real_parks = parks[~parks["type"].isin(PARAMS["non_park_types"])]
+big_parks = real_parks[real_parks["acres"] >= PARAMS["min_park_acres"]].dropna(subset=["lat", "lon"])
+print("Large parks:", len(big_parks))   # 184, was 210
+
+population["nearest_subway_km"] = nearest_km(population, subway).round(2)
+population["nearest_park_km"] = nearest_km(population, big_parks).round(2)
+
+display(population.head())
+display(population[["nearest_subway_km", "nearest_park_km"]].describe())
+
+
+weights = pd.Series(PARAMS["unavailability_index_weights"])
+assert np.isclose(weights.sum(), 1)
+
+# Share of zones with the same or a lower value: 1 = the worst zone
+scaled = population[weights.index].astype("float64").rank(pct=True)
+
+population["unavailability_index"] = (scaled * weights).sum(axis=1, skipna=False).round(3)
+
+display(population.nlargest(10, "unavailability_index")[
+    ["zip_zone", "borough", "population", "nearest_subway_km", "nearest_park_km", "unavailability_index"]
+])
+
+
+# Park acres per 1,000 people and stations within walking distance
+radius = PARAMS["radius_km"]
+share = PARAMS["worst_share"]
+people = population["population"].astype("float64")
+located_parks = real_parks.dropna(subset=["lat", "lon", "acres"])
+stations = subway.drop_duplicates("complex_id")   # count each station complex once
+
+# True where the centre is within the radius; @ adds up the matching values in each row
+acres_nearby = (distance_km(population, located_parks) <= radius) @ located_parks["acres"].to_numpy()
+people_nearby = (distance_km(population, population) <= radius) @ people.fillna(0).to_numpy()
+population["acres_per_1000"] = (acres_nearby / pd.Series(people_nearby, index=population.index) * 1000).where(people.notna())
+population["stations_nearby"] = (distance_km(population, stations) <= radius).sum(axis=1)
+
+# The worst quarter of zones by each measure
+population["bad_index"] = population["unavailability_index"] >= population["unavailability_index"].quantile(1 - share)
+population["bad_parks"] = population["acres_per_1000"] <= population["acres_per_1000"].quantile(share)
+population["bad_stations"] = population["stations_nearby"] <= population["stations_nearby"].quantile(share)
+population["bad_in_all_3"] = population[["bad_index", "bad_parks", "bad_stations"]].all(axis=1)
+
+print(population[["bad_index", "bad_parks", "bad_stations", "bad_in_all_3"]].sum())   # 44, 44, 56, 12
+
+plot_worst("bad_index", "unavailability_index", False,
+           "Unavailability index", "Index (higher = worse)", "{:.2f}")
+plot_worst("bad_parks", "acres_per_1000", True,
+           f"Park space per person within {radius} km", f"Park acres per 1,000 people within {radius} km", "{:.2f}")
+plot_worst("bad_stations", "stations_nearby", True,
+           f"Subway stations within {radius} km", f"Number of stations within {radius} km", "{:.0f}")
+
+# Zones in the worst quarter on all three measures
+display(population[population["bad_in_all_3"]].sort_values("unavailability_index", ascending=False)[
+    ["zip_zone", "borough", "population", "unavailability_index", "acres_per_1000", "stations_nearby"]
+])
+```
+
+ШІ підставив буквально числа 1.5 та 25 я лише замінив на параметризовані версії
+
+
 ## Де ШІ помилився
 
 Що саме було неправильно, як ви це помітили і як виправили.
