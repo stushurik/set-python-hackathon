@@ -72,7 +72,41 @@ parks["zip_zone"] = parks["zipcode"].map(zip_to_zone)
 Окрім очевидних перевірок на дублікати і пусті комірки, Клод підсвітив проблеми з координатами та акрами які я спершу не здогадався перевірити.
 Але агент просто виправив данні. Додатково, також з допомогою Клода продумали як такі данні можна перевіряти:
 - для координат в межах одного міста вони не мусять радикально відрізнятися (перевіряємо мін і макс)
-- для акрів звірюємо в межах одного типу медіану і максимальне 
+- для акрів звірюємо в межах одного типу медіану і максимальне
+
+
+Запит
+```
+For each zip zone calculate distance from its center to subway nearest subway station and to nearest park with square equal to N acres. Add new columns to dataset
+```
+
+Результат
+```
+PARAMS = {
+    "min_park_acres": 10,      # N: the smallest park that counts
+    "earth_radius_km": 6371,
+}
+
+def nearest_km(zones, places):
+    """Distance in km from each zone centre to the closest place (haversine)."""
+    lat1 = np.radians(zones["lat"].to_numpy())[:, None]
+    lon1 = np.radians(zones["lon"].to_numpy())[:, None]
+    lat2 = np.radians(places["lat"].to_numpy())
+    lon2 = np.radians(places["lon"].to_numpy())
+
+    a = np.sin((lat2 - lat1) / 2) ** 2 + np.cos(lat1) * np.cos(lat2) * np.sin((lon2 - lon1) / 2) ** 2
+    distances = 2 * PARAMS["earth_radius_km"] * np.arcsin(np.sqrt(a))   # rows = zones, columns = places
+    return distances.min(axis=1)
+
+big_parks = parks[parks["acres"] >= PARAMS["min_park_acres"]].dropna(subset=["lat", "lon"])
+
+population["nearest_subway_km"] = nearest_km(population, subway).round(2)
+population["nearest_park_km"] = nearest_km(population, big_parks).round(2)
+
+display(population.head())
+display(population[["nearest_subway_km", "nearest_park_km"]].describe())
+```
+Нічого не змінював
 
 ## Де ШІ помилився
 
